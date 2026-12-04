@@ -85,18 +85,23 @@ pub fn is_newer(tag: &str, current: &str) -> bool {
     parse_version(tag) > parse_version(current)
 }
 
+const ASSET_SUFFIXES: &[&str] = if cfg!(all(windows, target_arch = "aarch64")) {
+    &["-windows-arm64-install.exe"]
+} else if cfg!(windows) {
+    &["-setup.exe"]
+} else if cfg!(all(target_os = "linux", target_arch = "aarch64")) {
+    &["-linux-aarch64.tar.gz", "-aarch64.appimage"]
+} else if cfg!(all(target_os = "linux", target_arch = "x86_64")) {
+    &["-linux-x86_64.tar.gz", "-x86_64.appimage"]
+} else {
+    &[]
+};
+
 fn pick_asset(assets: &[Value]) -> Option<Asset> {
-    let want = |name: &str| {
-        let n = name.to_ascii_lowercase();
-        if cfg!(windows) {
-            n.ends_with(".exe") && n.contains("setup")
-        } else {
-            n.contains("linux") && (n.ends_with(".tar.gz") || n.ends_with(".appimage"))
-        }
-    };
     assets.iter().find_map(|a| {
         let name = a.get("name")?.as_str()?;
-        if !want(name) {
+        let lowercase = name.to_ascii_lowercase();
+        if !ASSET_SUFFIXES.iter().any(|suffix| lowercase.ends_with(suffix)) {
             return None;
         }
         let url = a.get("browser_download_url")?.as_str()?;
@@ -326,7 +331,9 @@ fn run_installer(path: &std::path::Path, rel: Release, cx: &mut App) {
 
 #[cfg(test)]
 mod tests {
-    use super::{installer_command, is_newer, pick_asset};
+    use super::{installer_command, is_newer};
+    #[cfg(any(windows, target_os = "linux"))]
+    use super::pick_asset;
 
     #[test]
     fn portable_update_targets_the_running_copy() {
@@ -355,13 +362,20 @@ mod tests {
         assert!(!is_newer("v0.1.0-alpha", "0.1.0"));
     }
 
+    #[cfg(any(windows, target_os = "linux"))]
     #[test]
     fn assets_come_from_this_repo_with_a_checksum() {
-        let ext = if cfg!(windows) { "setup.exe" } else { "linux-x86_64.tar.gz" };
         let asset = |name: &str, url: &str| {
             serde_json::json!({ "name": name, "browser_download_url": url, "size": 5, "digest": format!("sha256:{}", "AB".repeat(32)) })
         };
-        let good = format!("StreamTube-1.0.0-{ext}");
+        let good = format!("StreamTube-1.0.0{}", super::ASSET_SUFFIXES[0]);
+        for suffix in ["-setup.exe", "-windows-arm64-install.exe", "-linux-x86_64.tar.gz", "-linux-aarch64.tar.gz"] {
+            if !super::ASSET_SUFFIXES.contains(&suffix) {
+                let other = format!("StreamTube-1.0.0{suffix}");
+                let url = format!("https://github.com/{}/releases/download/v1.0.0/{other}", super::REPO);
+                assert!(pick_asset(&[asset(&other, &url)]).is_none());
+            }
+        }
         let ok = pick_asset(&[asset(&good, &format!("https://github.com/{}/releases/download/v1.0.0/{good}", super::REPO))]).unwrap();
         assert_eq!(ok.sha256.as_deref(), Some("ab".repeat(32).as_str()));
         // another repository, or a name that is a path

@@ -5,6 +5,20 @@
 #ifndef AppVersion
   #define AppVersion "1.0.4"
 #endif
+#ifndef AppArch
+  #define AppArch "x64"
+#endif
+#ifndef AppBuildDir
+  #define AppBuildDir "target\release"
+#endif
+#if AppArch == "arm64"
+  #define InstallArch "arm64"
+  ; Older x64 updaters match installer names containing "setup".
+  #define InstallerSuffix "windows-arm64-install"
+#else
+  #define InstallArch "x64compatible"
+  #define InstallerSuffix "setup"
+#endif
 #define AppName "Stream Tube"
 #define AppExe "streamtube.exe"
 #define Root ".."
@@ -25,7 +39,7 @@ DefaultGroupName={#AppName}
 DisableProgramGroupPage=yes
 DisableDirPage=auto
 OutputDir={#Root}\dist
-OutputBaseFilename=StreamTube-{#AppVersion}-setup
+OutputBaseFilename=StreamTube-{#AppVersion}-{#InstallerSuffix}
 SetupIconFile={#Root}\assets\streamtube.ico
 UninstallDisplayIcon={app}\{#AppExe}
 UninstallDisplayName={#AppName}
@@ -35,8 +49,8 @@ LicenseFile={#Root}\LICENSE
 Compression=lzma2/ultra64
 SolidCompression=yes
 WizardStyle=modern
-ArchitecturesAllowed=x64compatible
-ArchitecturesInstallIn64BitMode=x64compatible
+ArchitecturesAllowed={#InstallArch}
+ArchitecturesInstallIn64BitMode={#InstallArch}
 MinVersion=10.0
 CloseApplications=yes
 RestartApplications=no
@@ -48,7 +62,7 @@ Name: "english"; MessagesFile: "compiler:Default.isl"
 Name: "desktopicon"; Description: "{cm:CreateDesktopIcon}"; GroupDescription: "{cm:AdditionalIcons}"
 
 [Files]
-Source: "{#Root}\target\release\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
+Source: "{#Root}\{#AppBuildDir}\{#AppExe}"; DestDir: "{app}"; Flags: ignoreversion
 Source: "{#Root}\third_party\mpv\libmpv-2.dll"; DestDir: "{app}"; Flags: ignoreversion
 ; Khronos Vulkan loader, used only when Windows has no vulkan-1.dll (see src/player/mpv.rs)
 Source: "{#Root}\third_party\vulkan\vulkan-1.dll"; DestDir: "{app}\vulkan"; Flags: ignoreversion

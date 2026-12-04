@@ -159,7 +159,7 @@ goes through libmpv, so it starts fast and scrolls smoothly even with big feeds.
 Get the latest build from the [Releases page](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/releases).
 This is an early alpha, so expect rough edges.
 
-**Windows 10/11 (64-bit)**: run `StreamTube-<version>-setup.exe`. It installs for
+**Windows 10/11 (x64)**: run `StreamTube-<version>-setup.exe`. It installs for
 your user only, so no administrator prompt, and the app updates itself when a new
 release comes out (*Settings → About*).
 To run it without installing, choose *Extract All* on
@@ -174,6 +174,10 @@ everything is then stored in a `Data` folder beside it instead of `%APPDATA%`.
 Older PCs whose graphics driver has no Vulkan support (for example Intel HD 4000)
 work too: the app carries its own Vulkan loader for libmpv and uses it only when
 Windows doesn't have one.
+
+**Windows 11 on ARM64**: for releases with ARM64 packages, run
+`StreamTube-<version>-windows-arm64.zip` and extract it. It includes the
+executable and ARM64 copies of libmpv and the Vulkan loader.
 
 **Debian, Ubuntu, Mint**: install the `.deb`. This also installs libmpv:
 
@@ -205,8 +209,14 @@ sudo dnf install mpv-libs     # Fedora
 sudo pacman -S mpv            # Arch
 ```
 
-**macOS (Apple Silicon), unofficial.** Releases may include a
-`StreamTube-<version>-macos-arm64-UNOFFICIAL.zip`. It is built from the
+**Linux on ARM64**: for releases with ARM64 packages, choose the `arm64.deb` on
+Debian-based distributions or the `aarch64.rpm` on RPM-based distributions. The
+release workflow also builds an `aarch64.AppImage` and a `linux-aarch64.tar.gz`.
+
+**macOS (Apple Silicon).** The macOS build workflow compiles a native ARM64
+executable and uploads it as an Actions artifact. Install its playback library
+with `brew install mpv`. Releases may also include an unofficial packaged app,
+`StreamTube-<version>-macos-arm64-UNOFFICIAL.zip`, built from the
 [`community/macos-apple-silicon`](https://github.com/Avaneesh-Inamdar/Stream-Tube-Desktop/tree/community/macos-apple-silicon)
 branch, contributed by [William Wessex](https://github.com/wwessex). I don't have a
 Mac, so keeping that branch up to date and packaging it is done with the help of AI.

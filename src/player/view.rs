@@ -214,10 +214,12 @@ pub struct PlayerView {
     /// pointer on the volume button/slider: in the narrow (Shorts) frame the slider
     /// only slides out then, like YouTube's
     vol_hover: bool,
-    last_click: Option<Instant>,
+    last_click: Option<(Instant, f32)>,
     /// left button held on the video; after a moment it plays at 2x
     press: Option<Instant>,
+    press_position: Option<Point<Pixels>>,
     press_boosted: bool,
+    ignore_click_until: Option<Instant>,
     /// picture-in-picture: where a left press on the video started; moving
     /// from there drags the whole window, like a browser's PiP
     pip_press: Option<Point<Pixels>>,
@@ -256,7 +258,9 @@ impl PlayerView {
             vol_hover: false,
             last_click: None,
             press: None,
+            press_position: None,
             press_boosted: false,
+            ignore_click_until: None,
             pip_press: None,
             pip_moved: false,
             pip_move_echo: false,
@@ -313,9 +317,13 @@ impl PlayerView {
     }
 
     fn finish_pointer_press(&mut self, cx: &mut Context<Self>) {
-        if self.press.take().is_some() && self.press_boosted {
-            self.player.update(cx, |p, _| p.end_boost());
-            cx.notify();
+        if self.press.take().is_some() {
+            if self.press_boosted {
+                self.player.update(cx, |p, _| p.end_boost());
+                cx.notify();
+            }
+            self.press_position = None;
+            self.press_boosted = false;
         }
     }
 }
@@ -537,6 +545,16 @@ impl Render for PlayerView {
                 if ev.pressed_button != Some(MouseButton::Left) {
                     this.finish_pointer_press(cx);
                     this.pip_press = None;
+                } else if let (Some(origin), Some(started)) = (this.press_position, this.press) {
+                    if (ev.position - origin).magnitude() >= 12. && !this.press_boosted {
+                        this.press = None;
+                        this.press_position = None;
+                        this.last_click = None;
+                        this.ignore_click_until = Some(Instant::now() + Duration::from_millis(450));
+                        cx.notify();
+                    } else if this.press == Some(started) {
+                        this.poke(cx);
+                    }
                 }
                 // PiP: dragging the picture moves the window; in the mini player it
                 // moves the mini player
@@ -626,11 +644,13 @@ impl Render for PlayerView {
                         }
                         let at = Instant::now();
                         this.press = Some(at);
+                        this.press_position = Some(ev.position);
                         this.press_boosted = false;
+                        let on_left = ev.position.x < this.root_bounds.get().origin.x + this.root_bounds.get().size.width / 2.;
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(Duration::from_millis(450)).await;
                             let _ = this.update(cx, |this, cx| {
-                                if this.press == Some(at) && this.drag_seek.is_none() {
+                                if this.press == Some(at) && this.drag_seek.is_none() && on_left {
                                     this.press_boosted = true;
                                     this.player.update(cx, |p, cx| p.start_boost(cx));
                                     cx.notify();
@@ -652,10 +672,17 @@ impl Render for PlayerView {
                         crate::ui::app::open_player_menu(ev.position, items, window, cx);
                     }),
                 )
-                .on_click(cx.listener(|this, _: &ClickEvent, window, cx| {
+                .on_click(cx.listener(|this, ev: &ClickEvent, window, cx| {
                     // the release that ends a press-and-hold, or a PiP window move, isn't a click
                     this.pip_press = None;
                     if std::mem::take(&mut this.press_boosted) || std::mem::take(&mut this.pip_moved) {
+                        this.press = None;
+                        this.press_position = None;
+                        return;
+                    }
+                    this.press = None;
+                    this.press_position = None;
+                    if this.ignore_click_until.take().is_some_and(|until| Instant::now() < until) {
                         return;
                     }
                     if this.zone_seek.take().map(|t| t.elapsed() < Duration::from_millis(800)).unwrap_or(false) {
@@ -671,16 +698,16 @@ impl Render for PlayerView {
                         return;
                     }
                     let now = Instant::now();
-                    let dbl = this.last_click.map(|t| now.duration_since(t) < Duration::from_millis(300)).unwrap_or(false);
-                    this.last_click = Some(now);
-                    if dbl && store::settings_snapshot().double_click_fullscreen {
-                        crate::ui::app::toggle_fullscreen(window, cx);
-                        // undo the pause toggle from the first click, and its bezel
-                        this.player.update(cx, |p, cx| {
-                            p.toggle_pause(cx);
-                            p.clear_keyboard_feedback();
-                        });
+                    let area = this.root_bounds.get();
+                    let side: f32 = if ev.position().x < area.origin.x + area.size.width / 2. { -1.0 } else { 1.0 };
+                    let prior = this.last_click.take();
+                    let dbl = prior.is_some_and(|(t, previous_side)| {
+                        now.duration_since(t) < Duration::from_millis(300) && previous_side == side
+                    });
+                    if dbl {
+                        this.player.update(cx, |p, cx| p.seek_by_with_feedback(f64::from(side) * 10.0, cx));
                     } else {
+                        this.last_click = Some((now, side));
                         this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
                     }
                     this.poke(cx);

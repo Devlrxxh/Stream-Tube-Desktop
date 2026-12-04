@@ -22,10 +22,6 @@ permissions:
   contents: read
 
 env:
-  # libmpv from shinchiro's mpv builds, pinned to one release and checked against
-  # its SHA-256, so a release always ships the same, known libmpv
-  MPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-x86_64-20261111-git-bcde6b93cc.7z
-  MPV_SHA256: 273c079b11ea5575822f972756f4c9a71149a5c10130353abeb8586738938452
   # libmpv links against vulkan-1.dll, which PCs without a Vulkan GPU driver
   # (e.g. Intel HD 4000) don't have; the app ships the Khronos loader, built
   # here from a pinned tag, and loads it only when Windows has none
@@ -33,11 +29,36 @@ env:
 
 jobs:
   windows:
-    runs-on: windows-latest
+    name: ${{ matrix.arch == 'x64' && 'windows' || 'windows (arm64)' }}
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - runner: windows-latest
+            target: x86_64-pc-windows-msvc
+            arch: x64
+            cmake_arch: x64
+            mpv_arch: x86_64
+            mpv_sha256: 273c079b11ea5575822f972756f4c9a71149a5c10130353abeb8586738938452
+          - runner: windows-11-arm
+            target: aarch64-pc-windows-msvc
+            arch: arm64
+            cmake_arch: ARM64
+            mpv_arch: aarch64
+            mpv_sha256: a42c1cebf7366a957c7c321a20df414b80d4a55bbc65ded032d78b749c8d6445
+    env:
+      CARGO_BUILD_TARGET: ${{ matrix.target }}
+      PACKAGE_ARCH: ${{ matrix.arch }}
+      # Pinned shinchiro build, with a separate digest for each architecture.
+      MPV_URL: https://github.com/shinchiro/mpv-winbuild-cmake/releases/download/20261111/mpv-dev-${{ matrix.mpv_arch }}-20261111-git-bcde6b93cc.7z
+      MPV_SHA256: ${{ matrix.mpv_sha256 }}
     steps:
       - uses: actions/checkout@v4
 
       - uses: dtolnay/rust-toolchain@stable
+        with:
+          targets: ${{ matrix.target }}
 
       - uses: Swatinem/rust-cache@v2
 
@@ -48,6 +69,15 @@ jobs:
       - name: Test
         run: cargo test --release --locked
 
+      - name: Verify executable architecture
+        shell: pwsh
+        run: |
+          $exe = [IO.File]::ReadAllBytes("target/$env:CARGO_BUILD_TARGET/release/streamtube.exe")
+          $header = [BitConverter]::ToInt32($exe, 0x3c)
+          $machine = [BitConverter]::ToUInt16($exe, $header + 4)
+          $expected = if ($env:PACKAGE_ARCH -eq 'arm64') { 0xAA64 } else { 0x8664 }
+          if ($machine -ne $expected) { throw ('Unexpected PE machine type: 0x{0:X}' -f $machine) }
+
       - name: Get libmpv
         if: inputs.package
         shell: pwsh
@@ -56,7 +86,11 @@ jobs:
           $hash = (Get-FileHash mpv.7z -Algorithm SHA256).Hash.ToLower()
           if ($hash -ne $env:MPV_SHA256) { throw "libmpv archive checksum mismatch: $hash" }
           New-Item -ItemType Directory -Force third_party/mpv | Out-Null
-          7z e -y mpv.7z libmpv-2.dll -othird_party/mpv | Out-Null
+          # The ARM runner's 7-Zip may be installed outside PATH.
+          $sevenZip = Get-Command 7z -ErrorAction SilentlyContinue
+          $sevenZipPath = if ($sevenZip) { $sevenZip.Source } else { "$env:ProgramFiles\7-Zip\7z.exe" }
+          & $sevenZipPath e -y mpv.7z libmpv-2.dll -othird_party/mpv | Out-Null
+          if ($LASTEXITCODE -ne 0) { throw "libmpv extraction failed" }
           Get-Item third_party/mpv/libmpv-2.dll
 
       - name: Build the Vulkan loader
@@ -64,7 +98,7 @@ jobs:
         shell: pwsh
         run: |
           git clone --quiet --depth 1 --branch $env:VULKAN_LOADER_TAG https://github.com/KhronosGroup/Vulkan-Loader.git vulkan-loader
-          cmake -S vulkan-loader -B vulkan-loader/build -A x64 -D UPDATE_DEPS=ON -D BUILD_TESTS=OFF -D CMAKE_BUILD_TYPE=Release
+          cmake -S vulkan-loader -B vulkan-loader/build -A ${{ matrix.cmake_arch }} -D UPDATE_DEPS=ON -D BUILD_TESTS=OFF -D CMAKE_BUILD_TYPE=Release
           if ($LASTEXITCODE -ne 0) { throw "cmake configure failed" }
           cmake --build vulkan-loader/build --config Release --target vulkan
           if ($LASTEXITCODE -ne 0) { throw "Vulkan loader build failed" }
@@ -93,18 +127,26 @@ jobs:
           $version = (Select-String -Path Cargo.toml -Pattern '^version = "(.+)"' | Select-Object -First 1).Matches.Groups[1].Value
           New-Item -ItemType Directory -Force dist | Out-Null
 
-          # installer
-          $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
-          if (-not (Test-Path $iscc)) {
-            choco install innosetup -y --no-progress | Out-Null
+          # Keep the existing x64 installer. ARM users get the portable ZIP.
+          if ($env:PACKAGE_ARCH -eq 'x64') {
+            $iscc = "${env:ProgramFiles(x86)}\Inno Setup 6\ISCC.exe"
+            if (-not (Test-Path $iscc)) {
+              $download = Join-Path $env:RUNNER_TEMP innosetup.exe
+              Invoke-WebRequest -Uri https://github.com/jrsoftware/issrc/releases/download/is-6_7_3/innosetup-6.7.3.exe -OutFile $download
+              if ((Get-FileHash $download -Algorithm SHA256).Hash -ne '9c73c3bae7ed48d44112a0f48e66742c00090bdb5bef71d9d3c056c66e97b732') {
+                throw "Inno Setup checksum mismatch"
+              }
+              $install = Start-Process $download -ArgumentList '/VERYSILENT', '/SUPPRESSMSGBOXES', '/NORESTART' -Wait -PassThru
+              if ($install.ExitCode -ne 0) { throw "Inno Setup installation failed" }
+            }
+            & $iscc /Q "/DAppVersion=$version" "/DAppArch=$env:PACKAGE_ARCH" "/DAppBuildDir=target\$env:CARGO_BUILD_TARGET\release" installer\streamtube.iss
+            if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
           }
-          & $iscc /Q "/DAppVersion=$version" installer\streamtube.iss
-          if ($LASTEXITCODE -ne 0) { throw "ISCC failed" }
 
           # zip: the app and libmpv, to run without installing
-          $name = "StreamTube-$version-windows-x64"
+          $name = "StreamTube-$version-windows-$env:PACKAGE_ARCH"
           New-Item -ItemType Directory -Force "dist/$name" | Out-Null
-          Copy-Item target/release/streamtube.exe, third_party/mpv/libmpv-2.dll, README.md "dist/$name/"
+          Copy-Item "target/$env:CARGO_BUILD_TARGET/release/streamtube.exe", third_party/mpv/libmpv-2.dll, README.md "dist/$name/"
           New-Item -ItemType File -Path "dist/$name/streamtube.portable" | Out-Null
           New-Item -ItemType Directory -Force "dist/$name/vulkan" | Out-Null
           Copy-Item third_party/vulkan/vulkan-1.dll, third_party/vulkan/LICENSE.txt "dist/$name/vulkan/"
@@ -116,8 +158,8 @@ jobs:
       - uses: actions/upload-artifact@v4
         if: inputs.package
         with:
-          name: windows-x64
+          name: windows-${{ matrix.arch }}
           path: |
-            dist/*-setup.exe
             dist/*.zip
+            dist/*-setup.exe
           if-no-files-found: error

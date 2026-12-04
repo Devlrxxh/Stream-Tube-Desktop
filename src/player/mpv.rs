@@ -225,6 +225,8 @@ fn lib() -> Result<&'static (Library, Fns)> {
         }
         #[cfg(windows)]
         candidates.push(PathBuf::from(concat!(env!("CARGO_MANIFEST_DIR"), "/third_party/mpv/libmpv-2.dll")));
+        #[cfg(all(target_os = "macos", target_arch = "aarch64"))]
+        candidates.push(PathBuf::from("/opt/homebrew/opt/mpv/lib/libmpv.2.dylib"));
         #[cfg(not(target_os = "linux"))]
         candidates.extend(LIBRARY_NAMES.iter().map(PathBuf::from));
         open_library(candidates)
