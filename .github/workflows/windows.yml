@@ -8,9 +8,14 @@ on:
   workflow_dispatch:
     inputs:
       package:
-        description: "Also build the installer and the zip"
+        description: "Also build packages"
         type: boolean
         default: false
+      architecture:
+        description: "Windows architecture to build"
+        type: choice
+        options: [all, arm64]
+        default: all
   # release.yml builds the release packages with this
   workflow_call:
     inputs:
@@ -34,19 +39,7 @@ jobs:
     strategy:
       fail-fast: false
       matrix:
-        include:
-          - runner: windows-latest
-            target: x86_64-pc-windows-msvc
-            arch: x64
-            cmake_arch: x64
-            mpv_arch: x86_64
-            mpv_sha256: 273c079b11ea5575822f972756f4c9a71149a5c10130353abeb8586738938452
-          - runner: windows-11-arm
-            target: aarch64-pc-windows-msvc
-            arch: arm64
-            cmake_arch: ARM64
-            mpv_arch: aarch64
-            mpv_sha256: a42c1cebf7366a957c7c321a20df414b80d4a55bbc65ded032d78b749c8d6445
+        include: ${{ fromJSON(github.event_name == 'workflow_dispatch' && inputs.architecture == 'arm64' && '[{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","arch":"arm64","cmake_arch":"ARM64","mpv_arch":"aarch64","mpv_sha256":"a42c1cebf7366a957c7c321a20df414b80d4a55bbc65ded032d78b749c8d6445"}]' || '[{"runner":"windows-latest","target":"x86_64-pc-windows-msvc","arch":"x64","cmake_arch":"x64","mpv_arch":"x86_64","mpv_sha256":"273c079b11ea5575822f972756f4c9a71149a5c10130353abeb8586738938452"},{"runner":"windows-11-arm","target":"aarch64-pc-windows-msvc","arch":"arm64","cmake_arch":"ARM64","mpv_arch":"aarch64","mpv_sha256":"a42c1cebf7366a957c7c321a20df414b80d4a55bbc65ded032d78b749c8d6445"}]') }}
     env:
       CARGO_BUILD_TARGET: ${{ matrix.target }}
       PACKAGE_ARCH: ${{ matrix.arch }}

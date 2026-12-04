@@ -707,8 +707,9 @@ impl Render for PlayerView {
                     if dbl {
                         this.player.update(cx, |p, cx| p.seek_by_with_feedback(f64::from(side) * 10.0, cx));
                     } else {
+                        // YouTube-style tap only reveals the controls. Playback is
+                        // changed with the explicit play button or keyboard shortcut.
                         this.last_click = Some((now, side));
-                        this.player.update(cx, |p, cx| p.toggle_pause_with_feedback(cx));
                     }
                     this.poke(cx);
                 })),

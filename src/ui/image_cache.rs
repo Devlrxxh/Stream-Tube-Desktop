@@ -196,6 +196,7 @@ pub struct LruImageCache {
     items: HashMap<u64, Entry>,
     gen_: u64,
     tick: u64,
+    trim_pending: bool,
 }
 
 #[derive(Clone)]
@@ -203,7 +204,7 @@ pub struct Images(pub Entity<LruImageCache>);
 impl Global for Images {}
 
 pub fn init(cx: &mut App) -> Entity<LruImageCache> {
-    let e = cx.new(|_| LruImageCache { items: HashMap::new(), gen_: 0, tick: 0 });
+    let e = cx.new(|_| LruImageCache { items: HashMap::new(), gen_: 0, tick: 0, trim_pending: false });
     cx.set_global(Images(e.clone()));
     // STREAMTUBE_IMAGE_STATS=<file>: write what the cache holds every few seconds (diagnostics)
     if let Some(path) = std::env::var_os("STREAMTUBE_IMAGE_STATS") {
@@ -256,6 +257,22 @@ impl ImageCache for LruImageCache {
                 e.bytes = size_of(img);
             }
         }
+        if self.tick % 128 == 0 && !self.trim_pending && self.total() > BUDGET_BYTES {
+            if let Some(images) = cx.try_global::<Images>().map(|images| images.0.clone()) {
+                self.trim_pending = true;
+                cx.spawn(async move |cx| {
+                    cx.background_executor().timer(std::time::Duration::from_secs(2)).await;
+                    let _ = cx.update(|cx| {
+                        let freed = images.update(cx, |cache, cx| cache.trim(cx));
+                        images.update(cx, |cache, _| cache.trim_pending = false);
+                        if freed {
+                            crate::ui::app::refresh_all_pages(cx);
+                        }
+                    });
+                })
+                .detach();
+            }
+        }
         r
     }
 }
@@ -271,8 +288,7 @@ impl LruImageCache {
         if total <= BUDGET_BYTES {
             return false;
         }
-        let gen_ = self.gen_;
-        let mut old: Vec<(u64, u64, u64)> = self.items.iter().filter(|(_, e)| e.used_gen < gen_).map(|(k, e)| (e.used_gen, e.used_tick, *k)).collect();
+        let mut old: Vec<(u64, u64, u64)> = self.items.iter().map(|(k, e)| (e.used_gen, e.used_tick, *k)).collect();
         old.sort_unstable();
         let mut freed = false;
         for (_, _, k) in old {
@@ -301,6 +317,7 @@ pub fn on_navigate(cx: &mut App) {
         cx.background_executor().timer(std::time::Duration::from_millis(1500)).await;
         let _ = cx.update(|cx| {
             let freed = images.update(cx, |c, cx| c.trim(cx));
+            images.update(cx, |c, _| c.trim_pending = false);
             if freed {
                 crate::ui::app::refresh_all_pages(cx);
             }
