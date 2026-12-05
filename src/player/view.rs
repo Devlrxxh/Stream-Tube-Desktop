@@ -646,11 +646,10 @@ impl Render for PlayerView {
                         this.press = Some(at);
                         this.press_position = Some(ev.position);
                         this.press_boosted = false;
-                        let on_left = ev.position.x < this.root_bounds.get().origin.x + this.root_bounds.get().size.width / 2.;
                         cx.spawn(async move |this, cx| {
                             cx.background_executor().timer(Duration::from_millis(450)).await;
                             let _ = this.update(cx, |this, cx| {
-                                if this.press == Some(at) && this.drag_seek.is_none() && on_left {
+                                if this.press == Some(at) && this.drag_seek.is_none() {
                                     this.press_boosted = true;
                                     this.player.update(cx, |p, cx| p.start_boost(cx));
                                     cx.notify();
